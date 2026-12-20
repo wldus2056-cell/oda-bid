@@ -204,7 +204,7 @@ def _gemini_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None:
                     params={"key": api_key},
                     headers={"Content-Type": "application/json"},
                     json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": config},
-                    timeout=60,
+                    timeout=120,
                 )
             except Exception as e:
                 print(f"   ㄴ[Gemini {model} 예외 {type(e).__name__}] (시도 {attempt + 1}/3)")
@@ -228,8 +228,11 @@ def _gemini_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None:
             _GEMINI_DEAD_MODELS.add(model)
             continue
         if r.status_code == 429:
-            print(f"   ㄴ[Gemini {model} 한도초과] → DeepSeek로 폴백")
-            return None
+            # 무료 한도는 모델마다 따로 잡히므로 다음 모델로 넘어감 (이번 실행 동안 이 모델은 제외)
+            detail = " ".join(r.text.split())[:200]
+            print(f"   ㄴ[Gemini {model} 한도초과(429)] {detail} → 다음 모델 시도")
+            _GEMINI_DEAD_MODELS.add(model)
+            continue
         if not r.ok:
             detail = " ".join(r.text.split())[:200]
             print(f"   ㄴ[Gemini {model} 오류 {r.status_code}] {detail} → DeepSeek로 폴백")

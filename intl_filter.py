@@ -48,13 +48,30 @@ def rule_filter(item: dict, today: date) -> tuple[bool, str]:
     return True, "1차 통과"
 
 
-def _build_prompt(item: dict) -> str:
+# 한 번의 AI 호출에 묶어 보낼 공고 수 (무료 한도 절약: 공고마다 호출하지 않음)
+BATCH_SIZE = 12
+
+UNVERIFIED = (True, "⚠️ AI 미검증 (LLM 호출 실패, 직접 확인 필요)", None, None)
+
+
+def _build_batch_prompt(items: list[dict]) -> str:
+    lines = []
+    for no, it in enumerate(items, start=1):
+        lines.append(
+            f"[{no}] 공고명: {it['title']}\n"
+            f"    사업명: {it['project_name']}\n"
+            f"    국가/지역: {it['country']}\n"
+            f"    선정방식: {it['method']} ({it['method_name']})\n"
+            f"    발주기관: {it['org']}"
+        )
+    notices = "\n".join(lines)
+    source_name = items[0]["source_name"]
     return f"""
 너는 ODA(공적개발원조) 및 국제개발협력 컨설팅 전문 기업의 해외 입찰 스크리닝 AI다.
-아래는 {item['source_name']}의 컨설팅 용역 관심표명요청(REOI) 공고다.
+아래는 {source_name}의 컨설팅 용역 관심표명요청(REOI) 공고 {len(items)}건이다.
 공고는 영어, 프랑스어, 스페인어, 포르투갈어 중 하나로 작성되어 있다.
 
-우리 회사가 응찰할 만한 공고인지 판별하라.
+각 공고마다 우리 회사가 응찰할 만한지 판별하고, 공고명과 국가/지역을 한국어로 번역하라.
 
 【적합(true)】 아래 유형의 컨설팅 펌(법인) 대상 용역
 1. 기획, 조사, 평가, 연구: 타당성조사(F/S), 진단, 전략 및 정책 수립, 마스터플랜, 로드맵,
@@ -73,30 +90,48 @@ def _build_prompt(item: dict) -> str:
 - 특정 생물종 연구 등 순수 학술 조사
 - 기자재 공급, 공사
 
-입력:
-- 공고명: {item['title']}
-- 사업명: {item['project_name']}
-- 국가/지역: {item['country']}
-- 선정방식: {item['method']} ({item['method_name']})
-- 발주기관: {item['org']}
+【공고 목록】
+{notices}
 
-반드시 아래 JSON 한 줄만 반환:
-{{"is_fit": true/false, "title_ko": "공고명을 자연스러운 한국어로 번역(60자 이내)", "country_ko": "국가/지역을 한국어로 번역(예: 콩고민주공화국, 동남부 아프리카)", "reason": "40자 이내 판단 근거(한국어)"}}
+반드시 아래 형식의 JSON 객체 하나만 반환하라. results에는 위 {len(items)}건 모두를 번호 순서대로 넣어라.
+{{"results": [{{"no": 1, "is_fit": true/false, "title_ko": "공고명 한국어 번역(60자 이내)", "country_ko": "국가/지역 한국어 번역(예: 콩고민주공화국, 동남부 아프리카)", "reason": "40자 이내 판단 근거(한국어)"}}]}}
 """.strip()
 
 
-def llm_filter(item: dict) -> tuple[bool, str, str | None, str | None]:
-    """LLM 2차 판별. (통과 여부, 근거, 한글 제목, 한글 국가명)
+def _parse_result(r: dict, model: str) -> tuple[bool, str, str | None, str | None]:
+    is_fit = r.get("is_fit", False)
+    if isinstance(is_fit, str):
+        is_fit = is_fit.strip().lower() == "true"
+    reason = str(r.get("reason", "")).strip()[:80] or "근거 없음"
+    title_ko = str(r.get("title_ko", "")).strip()[:120] or None
+    country_ko = str(r.get("country_ko", "")).strip()[:60] or None
+    return bool(is_fit), f"🤖 [{model}] {reason}", title_ko, country_ko
 
-    LLM이 모두 실패하면 놓치지 않도록 '미검증'으로 통과시킵니다.
+
+def llm_filter_batch(items: list[dict]) -> list[tuple[bool, str, str | None, str | None]]:
+    """LLM 2차 판별을 묶음으로 수행. 각 공고마다 (통과 여부, 근거, 한글 제목, 한글 국가명)
+
+    LLM이 실패하거나 결과에서 빠진 공고는 놓치지 않도록 '미검증'으로 통과시킵니다.
     (1차 규칙 필터를 거친 소량이므로 오탐 비용이 작음)
     """
-    obj, model = ask_llm_json(_build_prompt(item))
-    if obj is None:
-        return True, "⚠️ AI 미검증 (LLM 호출 실패, 직접 확인 필요)", None, None
+    out: list[tuple[bool, str, str | None, str | None]] = []
+    for start in range(0, len(items), BATCH_SIZE):
+        chunk = items[start:start + BATCH_SIZE]
+        print(f"   ㄴ[AI 판별] {start + 1}~{start + len(chunk)}번째 공고 {len(chunk)}건 묶음 요청")
+        obj, model = ask_llm_json(_build_batch_prompt(chunk), max_tokens=8192)
 
-    is_fit = bool(obj.get("is_fit", False))
-    reason = str(obj.get("reason", "")).strip()[:80] or "근거 없음"
-    title_ko = str(obj.get("title_ko", "")).strip()[:120] or None
-    country_ko = str(obj.get("country_ko", "")).strip()[:60] or None
-    return is_fit, f"🤖 [{model}] {reason}", title_ko, country_ko
+        by_no: dict[int, dict] = {}
+        if obj is not None and isinstance(obj.get("results"), list):
+            for r in obj["results"]:
+                if not isinstance(r, dict):
+                    continue
+                try:
+                    by_no[int(r.get("no"))] = r
+                except (TypeError, ValueError):
+                    continue
+        else:
+            print("   ㄴ[AI 판별 실패] 이 묶음은 미검증으로 통과")
+
+        for no in range(1, len(chunk) + 1):
+            out.append(_parse_result(by_no[no], model) if no in by_no else UNVERIFIED)
+    return out

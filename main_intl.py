@@ -4,7 +4,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 
 from discord_notify import send_discord
-from intl_filter import llm_filter, rule_filter
+from intl_filter import llm_filter_batch, rule_filter
 from intl_sources import SOURCES
 
 KST = timezone(timedelta(hours=9))
@@ -87,16 +87,19 @@ def main():
             continue
 
         src_pass = 0
+        candidates: list[dict] = []
         for it in items:
             total += 1
-
             ok, reason = rule_filter(it, today)
             if not ok:
                 print(f"[1차탈락] {it['title'][:60]} | {reason}")
                 continue
-            rule_passed += 1
+            candidates.append(it)
+        rule_passed += len(candidates)
 
-            is_fit, ai_reason, title_ko, country_ko = llm_filter(it)
+        # 1차 통과 공고를 묶어서 AI에 한꺼번에 판별 요청 (호출 수 최소화)
+        verdicts = llm_filter_batch(candidates) if candidates else []
+        for it, (is_fit, ai_reason, title_ko, country_ko) in zip(candidates, verdicts):
             if not is_fit:
                 print(f"[2차탈락] {it['title'][:60]} | {ai_reason}")
                 continue
