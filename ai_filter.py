@@ -395,6 +395,11 @@ def _extract_json(text: str) -> dict | None:
     return obj if isinstance(obj, dict) else None
 
 
+def clean_text(text: str) -> str:
+    """AI 응답 문구의 가운뎃점(·, ㆍ)을 쉼표로 바꿈 (알림 문구 표기 통일)"""
+    return text.replace(" · ", ", ").replace("·", ", ").replace("ㆍ", ", ")
+
+
 def _model_label(provider: str, model: str) -> str:
     return f"{provider}:{model.split('/')[-1]}" if provider == "OpenRouter" else provider
 
@@ -427,7 +432,7 @@ def _is_oda_project_llm(title: str, org: str = "", url: str = "") -> tuple[bool,
     is_oda = obj.get("is_oda", False)
     if isinstance(is_oda, str):
         is_oda = is_oda.strip().lower() == "true"
-    reason = str(obj.get("reason", "")).strip()[:60] or "근거 없음"
+    reason = clean_text(str(obj.get("reason", "")).strip())[:60] or "근거 없음"
     return (bool(is_oda), f"🤖 [{model}] {reason}")
 
 

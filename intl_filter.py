@@ -10,7 +10,7 @@
 import re
 from datetime import date
 
-from ai_filter import ask_llm_json
+from ai_filter import ask_llm_json, clean_text
 
 # 법인이 응찰하지 않는 선정 방식 (개인 컨설턴트)
 EXCLUDED_METHODS = {"INDV"}
@@ -93,7 +93,7 @@ def _build_batch_prompt(items: list[dict]) -> str:
 【공고 목록】
 {notices}
 
-반드시 아래 형식의 JSON 객체 하나만 반환하라. results에는 위 {len(items)}건 모두를 번호 순서대로 넣어라.
+가운뎃점(·)은 쓰지 말고 쉼표나 '및'을 써라. 반드시 아래 형식의 JSON 객체 하나만 반환하라. results에는 위 {len(items)}건 모두를 번호 순서대로 넣어라.
 {{"results": [{{"no": 1, "is_fit": true/false, "title_ko": "공고명 한국어 번역(60자 이내)", "country_ko": "국가/지역 한국어 번역(예: 콩고민주공화국, 동남부 아프리카)", "reason": "40자 이내 판단 근거(한국어)"}}]}}
 """.strip()
 
@@ -102,9 +102,9 @@ def _parse_result(r: dict, model: str) -> tuple[bool, str, str | None, str | Non
     is_fit = r.get("is_fit", False)
     if isinstance(is_fit, str):
         is_fit = is_fit.strip().lower() == "true"
-    reason = str(r.get("reason", "")).strip()[:80] or "근거 없음"
-    title_ko = str(r.get("title_ko", "")).strip()[:120] or None
-    country_ko = str(r.get("country_ko", "")).strip()[:60] or None
+    reason = clean_text(str(r.get("reason", "")).strip())[:80] or "근거 없음"
+    title_ko = clean_text(str(r.get("title_ko", "")).strip())[:120] or None
+    country_ko = clean_text(str(r.get("country_ko", "")).strip())[:60] or None
     return bool(is_fit), f"🤖 [{model}] {reason}", title_ko, country_ko
 
 
