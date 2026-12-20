@@ -284,9 +284,10 @@ def _gemini_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None:
 # ==========================================
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 # 앞에서부터 시도하며, 실패하면 OpenRouter가 자동으로 다음 모델로 넘김 (OPENROUTER_MODELS로 변경 가능)
-OPENROUTER_MODELS = [m.strip() for m in os.environ.get(
-    "OPENROUTER_MODELS",
-    "anthropic/claude-haiku-5.5,deepseek/deepseek-v4.1-flash,openai/gpt-5.6-luna",
+# (GitHub Actions는 등록하지 않은 시크릿을 빈 문자열로 넘기므로 빈 값이면 기본 목록 사용)
+OPENROUTER_DEFAULT_MODELS = "anthropic/claude-haiku-5.5,deepseek/deepseek-v4.1-flash,openai/gpt-5.6-luna"
+OPENROUTER_MODELS = [m.strip() for m in (
+    os.environ.get("OPENROUTER_MODELS", "").strip() or OPENROUTER_DEFAULT_MODELS
 ).split(",") if m.strip()]
 
 
@@ -305,6 +306,7 @@ def _openrouter_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None
         return None
 
     body = {
+        "model": OPENROUTER_MODELS[0],
         "models": OPENROUTER_MODELS,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.0,
