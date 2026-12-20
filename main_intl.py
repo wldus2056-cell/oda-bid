@@ -12,6 +12,14 @@ KST = timezone(timedelta(hours=9))
 # 발주처 공고 등록이 며칠 늦게 반영되는 경우가 있어 넉넉히 조회합니다.
 # 중복 방지 기록은 두지 않으므로, 조회 기간 안의 공고는 실행할 때마다 다시 판별하고 알립니다.
 LOOKBACK_DAYS = int(os.environ.get("INTL_LOOKBACK_DAYS", "2"))
+# 세계은행은 공고일보다 며칠 늦게 사이트에 올리므로(API에 등록일 없음) 더 길게 조회합니다.
+SOURCE_LOOKBACK_DAYS = {
+    "WB": int(os.environ.get("INTL_LOOKBACK_DAYS_WB", "5")),
+}
+
+
+def _lookback(source: str) -> int:
+    return SOURCE_LOOKBACK_DAYS.get(source, LOOKBACK_DAYS)
 
 SOURCE_COLORS = {
     "WB": 0x9B59B6,   # 보라
@@ -79,7 +87,6 @@ def main():
 
     now = datetime.now(KST)
     today = now.date()
-    since = today - timedelta(days=LOOKBACK_DAYS)
 
     total = rule_passed = 0
     per_source: list[str] = []
@@ -87,7 +94,7 @@ def main():
 
     for src in SOURCES:
         try:
-            items = src.fetch(since)
+            items = src.fetch(today - timedelta(days=_lookback(src.SOURCE)))
         except Exception as e:
             print(f"❌ [{src.SOURCE}] 수집 실패: {type(e).__name__}: {e}")
             per_source.append(f"{src.SOURCE_NAME}: 수집 실패")
@@ -123,7 +130,9 @@ def main():
     selected.sort(key=lambda x: (x["deadline"] or date.max))
 
     summary_text = (
-        f"- 조회기간: 공고일 {since.strftime('%m월 %d일')} 이후 (최근 {LOOKBACK_DAYS}일)\n"
+        "- 조회기간: 공고일 기준 "
+        + ", ".join(f"{s.SOURCE_NAME} 최근 {_lookback(s.SOURCE)}일" for s in SOURCES)
+        + "\n"
         f"- 전체 공고: {total}건\n"
         f"- 1차 규칙 통과(법인 대상 컨설팅): {rule_passed}건\n"
         f"- 2차 AI 필터링 통과: {len(selected)}건\n"
