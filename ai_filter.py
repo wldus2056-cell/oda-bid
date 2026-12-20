@@ -3,6 +3,7 @@ import os
 import json
 import re
 import requests
+import time
 
 GEMINI_ENDPOINT_TMPL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
@@ -10,12 +11,14 @@ GEMINI_ENDPOINT_TMPL = "https://generativelanguage.googleapis.com/v1beta/models/
 # 특정 모델을 쓰고 싶으면 GEMINI_MODEL 환경변수(시크릿)로 지정하세요. 맨 앞에서 먼저 시도됩니다.
 GEMINI_MODELS = [m for m in [
     os.environ.get("GEMINI_MODEL", "").strip(),
-    "gemini-2.5-flash",
     "gemini-flash-latest",
+    "gemini-flash-lite-latest",
+    "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
 ] if m]
 GEMINI_MODELS = list(dict.fromkeys(GEMINI_MODELS))
 _GEMINI_DEAD_MODELS: set[str] = set()  # 404가 난 모델은 이번 실행 동안 다시 시도하지 않음
+_GEMINI_BUSY_COUNT: dict[str, int] = {}  # 과부하 재시도 실패 횟수 (2번 쌓이면 이번 실행에서 제외)
 DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions"
 
 # ==========================================
@@ -193,17 +196,32 @@ def _gemini_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None:
             # 그 이후 모델은 생각 토큰을 끌 수 없을 수 있어 출력 한도를 넉넉히
             config["maxOutputTokens"] = max(max_tokens, 2048)
 
-        try:
-            r = requests.post(
-                GEMINI_ENDPOINT_TMPL.format(model=model),
-                params={"key": api_key},
-                headers={"Content-Type": "application/json"},
-                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": config},
-                timeout=60,
-            )
-        except Exception as e:
-            print(f"   ㄴ[Gemini {model} 예외 {type(e).__name__}] → DeepSeek로 폴백")
-            return None
+        r = None
+        for attempt in range(3):
+            try:
+                r = requests.post(
+                    GEMINI_ENDPOINT_TMPL.format(model=model),
+                    params={"key": api_key},
+                    headers={"Content-Type": "application/json"},
+                    json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": config},
+                    timeout=60,
+                )
+            except Exception as e:
+                print(f"   ㄴ[Gemini {model} 예외 {type(e).__name__}] (시도 {attempt + 1}/3)")
+                r = None
+            # 일시적 과부하(5xx)나 네트워크 오류면 잠시 쉬고 같은 모델 재시도
+            if r is not None and r.status_code < 500:
+                break
+            if attempt < 2:
+                time.sleep(5 * (attempt + 1))
+
+        if r is None or r.status_code >= 500:
+            code = "예외" if r is None else r.status_code
+            print(f"   ㄴ[Gemini {model} 일시 오류 {code}, 재시도 실패] → 다음 모델 시도")
+            _GEMINI_BUSY_COUNT[model] = _GEMINI_BUSY_COUNT.get(model, 0) + 1
+            if _GEMINI_BUSY_COUNT[model] >= 2:
+                _GEMINI_DEAD_MODELS.add(model)
+            continue
 
         if r.status_code == 404:
             print(f"   ㄴ[Gemini {model} 없음(404)] → 다음 모델 시도")
@@ -213,7 +231,8 @@ def _gemini_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None:
             print(f"   ㄴ[Gemini {model} 한도초과] → DeepSeek로 폴백")
             return None
         if not r.ok:
-            print(f"   ㄴ[Gemini {model} 오류 {r.status_code}] {r.text[:200]} → DeepSeek로 폴백")
+            detail = " ".join(r.text.split())[:200]
+            print(f"   ㄴ[Gemini {model} 오류 {r.status_code}] {detail} → DeepSeek로 폴백")
             return None
 
         try:

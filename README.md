@@ -40,7 +40,7 @@
 2. `DISCORD_WEBHOOK_URL`: 알림을 받을 디스코드 채널의 웹후크 URL
 3. `GEMINI_API_KEY`: Google Gemini API 키 (1순위 AI 판별기)
 4. `DEEPSEEK_API_KEY`: DeepSeek API 키 (Gemini 한도 초과 시 2순위 폴백용)
-5. `GEMINI_MODEL` (선택): 사용할 Gemini 모델 이름. 없으면 `gemini-2.5-flash`, `gemini-flash-latest`, `gemini-2.5-flash-lite` 순서로 시도하며, 단종되어 404가 나는 모델은 자동으로 건너뜀
+5. `GEMINI_MODEL` (선택): 사용할 Gemini 모델 이름. 없으면 `gemini-flash-latest`, `gemini-flash-lite-latest`, `gemini-2.5-flash`, `gemini-2.5-flash-lite` 순서로 시도하며, 단종(404)이거나 일시 과부하(503)가 계속되는 모델은 자동으로 건너뜀
 6. `DISCORD_WEBHOOK_URL_INTL` (선택): 국외 공고를 별도 채널로 받고 싶을 때의 웹후크 URL. 없으면 `DISCORD_WEBHOOK_URL`로 전송
 
 > World Bank 공고 API는 인증키가 필요 없습니다.
