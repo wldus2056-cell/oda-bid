@@ -81,21 +81,22 @@ def _build_prompt(item: dict) -> str:
 - 발주기관: {item['org']}
 
 반드시 아래 JSON 한 줄만 반환:
-{{"is_fit": true/false, "title_ko": "공고명을 자연스러운 한국어로 번역(60자 이내)", "reason": "40자 이내 판단 근거(한국어)"}}
+{{"is_fit": true/false, "title_ko": "공고명을 자연스러운 한국어로 번역(60자 이내)", "country_ko": "국가/지역을 한국어로 번역(예: 콩고민주공화국, 동남부 아프리카)", "reason": "40자 이내 판단 근거(한국어)"}}
 """.strip()
 
 
-def llm_filter(item: dict) -> tuple[bool, str, str | None]:
-    """LLM 2차 판별. (통과 여부, 근거, 한글 제목)
+def llm_filter(item: dict) -> tuple[bool, str, str | None, str | None]:
+    """LLM 2차 판별. (통과 여부, 근거, 한글 제목, 한글 국가명)
 
     LLM이 모두 실패하면 놓치지 않도록 '미검증'으로 통과시킵니다.
     (1차 규칙 필터를 거친 소량이므로 오탐 비용이 작음)
     """
     obj, model = ask_llm_json(_build_prompt(item))
     if obj is None:
-        return True, "⚠️ AI 미검증 (LLM 호출 실패, 직접 확인 필요)", None
+        return True, "⚠️ AI 미검증 (LLM 호출 실패, 직접 확인 필요)", None, None
 
     is_fit = bool(obj.get("is_fit", False))
     reason = str(obj.get("reason", "")).strip()[:80] or "근거 없음"
     title_ko = str(obj.get("title_ko", "")).strip()[:120] or None
-    return is_fit, f"🤖 [{model}] {reason}", title_ko
+    country_ko = str(obj.get("country_ko", "")).strip()[:60] or None
+    return is_fit, f"🤖 [{model}] {reason}", title_ko, country_ko

@@ -1,5 +1,4 @@
 # main_intl.py — 국외 발주처(WB 등 MDB/국제기구) 입찰공고 수집 및 알림
-import json
 import os
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -10,11 +9,9 @@ from intl_sources import SOURCES
 
 KST = timezone(timedelta(hours=9))
 
-# 발주처 공고 등록이 하루 이틀 늦게 반영되는 경우가 있어 넉넉히 조회하고,
-# 이미 알린 공고는 상태 파일(seen)로 걸러 중복 알림을 막습니다.
+# 발주처 공고 등록이 며칠 늦게 반영되는 경우가 있어 넉넉히 조회합니다.
+# 중복 방지 기록은 두지 않으므로, 조회 기간 안의 공고는 실행할 때마다 다시 판별하고 알립니다.
 LOOKBACK_DAYS = int(os.environ.get("INTL_LOOKBACK_DAYS", "7"))
-STATE_PATH = os.environ.get("INTL_STATE_PATH", "state/intl_seen.json")
-STATE_KEEP_DAYS = 60
 
 SOURCE_COLORS = {
     "WB": 0x9B59B6,   # 보라
@@ -24,26 +21,16 @@ SOURCE_COLORS = {
 print("MAIN_INTL.PY TOP LOADED (국외 발주처)")
 
 
-def load_seen(path: str) -> dict[str, str]:
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-        return dict(data.get("seen", {}))
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}
-
-
-def save_seen(path: str, seen: dict[str, str], today: date) -> None:
-    cutoff = (today - timedelta(days=STATE_KEEP_DAYS)).isoformat()
-    pruned = {k: v for k, v in seen.items() if v >= cutoff}
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump({"seen": pruned}, f, ensure_ascii=False, indent=0, sort_keys=True)
-
-
 def _clip(s: str, n: int) -> str:
     s = str(s)
     return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def _country_text(item: dict) -> str:
+    ko, en = item.get("_country_ko"), item["country"]
+    if ko and ko != en and en != "-":
+        return f"{ko} ({en})"
+    return ko or en
 
 
 def build_embed(item: dict) -> dict:
@@ -52,7 +39,7 @@ def build_embed(item: dict) -> dict:
 
     fields = [
         {"name": "발주처", "value": item["source_name"], "inline": True},
-        {"name": "국가/지역", "value": _clip(item["country"], 100), "inline": True},
+        {"name": "국가/지역", "value": _clip(_country_text(item), 100), "inline": True},
         {"name": "제출 마감", "value": item["deadline_text"], "inline": True},
         {"name": "선정방식", "value": _clip(f"{item['method']} ({item['method_name']})", 200), "inline": True},
         {"name": "공고일", "value": item["published"].isoformat() if item["published"] else "-", "inline": True},
@@ -86,9 +73,8 @@ def main():
     now = datetime.now(KST)
     today = now.date()
     since = today - timedelta(days=LOOKBACK_DAYS)
-    seen = load_seen(STATE_PATH)
 
-    total = new_count = rule_passed = 0
+    total = rule_passed = 0
     per_source: list[str] = []
     selected: list[dict] = []
 
@@ -100,16 +86,9 @@ def main():
             per_source.append(f"{src.SOURCE_NAME}: 수집 실패")
             continue
 
-        src_new = src_pass = 0
+        src_pass = 0
         for it in items:
             total += 1
-            key = f"{it['source']}:{it['id']}"
-            if key in seen:
-                continue
-            new_count += 1
-            src_new += 1
-            # 결과와 무관하게 '검토함'으로 기록 (탈락 공고도 다음 실행에서 다시 AI에 보내지 않음)
-            seen[key] = today.isoformat()
 
             ok, reason = rule_filter(it, today)
             if not ok:
@@ -117,7 +96,7 @@ def main():
                 continue
             rule_passed += 1
 
-            is_fit, ai_reason, title_ko = llm_filter(it)
+            is_fit, ai_reason, title_ko, country_ko = llm_filter(it)
             if not is_fit:
                 print(f"[2차탈락] {it['title'][:60]} | {ai_reason}")
                 continue
@@ -125,16 +104,17 @@ def main():
             print(f"[통과] {it['title'][:60]} | {ai_reason}")
             it["_ai_reason"] = ai_reason
             it["_title_ko"] = title_ko
+            it["_country_ko"] = country_ko
             selected.append(it)
             src_pass += 1
 
-        per_source.append(f"{src.SOURCE_NAME}: 신규 {src_new}건 중 {src_pass}건 선별")
+        per_source.append(f"{src.SOURCE_NAME}: {len(items)}건 중 {src_pass}건 선별")
 
     selected.sort(key=lambda x: (x["deadline"] or date.max))
 
     summary_text = (
-        f"- 조회기간: 공고일 {since.strftime('%m월 %d일')} 이후 (이미 알린 공고 제외)\n"
-        f"- 신규 공고(관심표명요청): {new_count}건\n"
+        f"- 조회기간: 공고일 {since.strftime('%m월 %d일')} 이후 (최근 {LOOKBACK_DAYS}일)\n"
+        f"- 전체 공고(관심표명요청): {total}건\n"
         f"- 1차 규칙 통과(법인 대상 컨설팅): {rule_passed}건\n"
         f"- 2차 AI 필터링 통과: {len(selected)}건\n"
         + "".join(f"  - {line}\n" for line in per_source)
@@ -157,14 +137,12 @@ def main():
         for i, it in enumerate(selected, start=1):
             send_discord(
                 webhook_url,
-                content=f"🌐 신규 국외 입찰공고 알림 ({i}/{len(selected)})",
+                content=f"🌐 국외 입찰공고 알림 ({i}/{len(selected)})",
                 embeds=[build_embed(it)],
             )
             time.sleep(0.5)
 
-    # 알림 전송까지 성공한 뒤에만 상태 저장 (중간 실패 시 다음 실행에서 재시도)
-    save_seen(STATE_PATH, seen, today)
-    print(f"TOTAL FETCHED: {total}, NEW: {new_count}, RULE PASSED: {rule_passed}, SELECTED: {len(selected)}")
+    print(f"TOTAL FETCHED: {total}, RULE PASSED: {rule_passed}, SELECTED: {len(selected)}")
 
 
 if __name__ == "__main__":

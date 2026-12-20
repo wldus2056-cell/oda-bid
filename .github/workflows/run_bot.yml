@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "30 23 * * *"  # 매일 23:45 UTC = 08:45 KST
   workflow_dispatch:
+    inputs:
+      only_intl:
+        description: "국외 발주처 공고만 실행 (국내 본공고/사전공고 건너뜀)"
+        type: boolean
+        default: false
   push:
     branches: [ "main" ]
 
@@ -25,6 +30,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run Main Bid Bot (본공고 수집)
+        if: ${{ !inputs.only_intl }}
         env:
           G2B_API_KEY: ${{ secrets.G2B_API_KEY }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
@@ -35,6 +41,7 @@ jobs:
           python main.py
 
       - name: Run Pre-Bid Bot (사전공고 수집)
+        if: ${{ !inputs.only_intl }}
         env:
           G2B_API_KEY: ${{ secrets.G2B_API_KEY }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
@@ -45,15 +52,6 @@ jobs:
           python main_pre.py
 
       # ── 국외 발주처(WB 등) 공고 ─────────────────────────────
-      # 이미 알린 공고 목록(state/intl_seen.json)을 캐시로 이어받아 중복 알림을 막습니다.
-      - name: Restore intl state
-        if: ${{ !cancelled() }}
-        uses: actions/cache/restore@v4
-        with:
-          path: state
-          key: intl-state-${{ github.run_id }}
-          restore-keys: intl-state-
-
       - name: Run International Bid Bot (국외 발주처 공고 수집)
         if: ${{ !cancelled() }}
         env:
@@ -64,10 +62,3 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
           python main_intl.py
-
-      - name: Save intl state
-        if: ${{ !cancelled() && hashFiles('state/intl_seen.json') != '' }}
-        uses: actions/cache/save@v4
-        with:
-          path: state
-          key: intl-state-${{ github.run_id }}
