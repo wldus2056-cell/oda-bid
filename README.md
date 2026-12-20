@@ -48,6 +48,8 @@
 
 ## 🛠️ 유지보수 가이드 (Maintenance)
 
+* **엉뚱한 고유명사가 키워드로 오인될 때:** `filters.py`의 `FALSE_POSITIVE_PHRASES`에 추가하세요 (예: '수원국토'가 '수원국'으로 오인). 영문 약어는 단어 단위로만 매칭되므로 'PILOT' 안의 'ILO' 같은 오탐은 자동으로 걸러집니다.
+* **Gemini 무료 한도:** 호출 사이에 7초(`GEMINI_MIN_INTERVAL_SEC`) 간격을 두고, 한도초과(429)가 나면 65초 기다렸다가 한 번 더 시도한 뒤 다음 모델로 넘어갑니다.
 * **새로운 타겟 국가나 기관이 생겼을 때:** `filters.py`의 리스트에 단어를 추가하세요.
 * **국외 공고 판별 기준을 바꾸고 싶을 때:** `intl_filter.py`의 `EXCLUDE_KEYWORDS`(확실한 제외) 또는 `_build_prompt`의 적합/부적합 기준을 수정하세요.
 * **국외 발주처를 추가할 때:** `intl_sources/`에 `fetch(since)`를 가진 모듈을 만들고 `intl_sources/__init__.py`의 `SOURCES`에 등록하세요. 반환 형식은 `__init__.py` 주석을 참고하세요.

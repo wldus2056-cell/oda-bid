@@ -5,6 +5,8 @@ import re
 import requests
 import time
 
+from filters import build_pattern, normalize as _normalize
+
 GEMINI_ENDPOINT_TMPL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 # Gemini 모델은 주기적으로 단종되므로(예: gemini-2.0-flash → 404) 후보를 순서대로 시도합니다.
@@ -19,6 +21,20 @@ GEMINI_MODELS = [m for m in [
 GEMINI_MODELS = list(dict.fromkeys(GEMINI_MODELS))
 _GEMINI_DEAD_MODELS: set[str] = set()  # 404가 난 모델은 이번 실행 동안 다시 시도하지 않음
 _GEMINI_BUSY_COUNT: dict[str, int] = {}  # 과부하 재시도 실패 횟수 (2번 쌓이면 이번 실행에서 제외)
+
+# 무료 한도(분당 요청 수)에 걸리지 않도록 Gemini 호출 사이에 최소 간격을 둠
+GEMINI_MIN_INTERVAL_SEC = float(os.environ.get("GEMINI_MIN_INTERVAL_SEC", "7"))
+# 분당 한도에 걸렸을 때(429) 같은 모델로 다시 시도하기 전 대기 시간
+GEMINI_RATE_LIMIT_WAIT_SEC = 65
+_gemini_last_call = 0.0
+
+
+def _wait_gemini_slot() -> None:
+    global _gemini_last_call
+    gap = time.monotonic() - _gemini_last_call
+    if _gemini_last_call and gap < GEMINI_MIN_INTERVAL_SEC:
+        time.sleep(GEMINI_MIN_INTERVAL_SEC - gap)
+    _gemini_last_call = time.monotonic()
 DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions"
 
 # ==========================================
@@ -32,9 +48,12 @@ EXCLUDE_KEYWORDS = [
     "시스템 감리", "감리 용역", "건축물 개보수", "버스 공급", "항공권 구매", "단체보험", "단체 보험", "항공권", "항공권 구매", "비자 발급", "비자발급", "임직원", "보험 공급자",
     "하자소송", "법률대리", "변호사 선임", "체육시설", "안전경영", 
     "재외동포", "차세대동포", "해양법", "모국 초청", "채용 대행", "신규 채용", "렌터카", "차량 임차", "행사 대행", "개막식", "탁구", "마스터즈", "전시물 제작", "기념 특별전", 
-    "세계기록유산", "인류무형유산", "상해보험", "달력", "정수기", "자동차보험", "가족캠프", "운동장", "교량", "안테나", "여행자보험", "전자공", "광고물", "대관 용역" ,"비탈면", "CODA", "화물"
+    "세계기록유산", "인류무형유산", "상해보험", "달력", "정수기", "자동차보험", "가족캠프", "운동장", "교량", "안테나", "여행자보험", "전자공", "광고물", "대관 용역" ,"비탈면", "CODA", "화물",
+    # 국내 시설 감리/관리/청소 용역
+    "감리용역", "건축감리", "전기감리", "소방감리", "통신감리", "건설사업관리용역",
+    "유지관리용역", "유지관리 용역", "청소용역", "청소 용역", "청소·관리", "청소관리", "졸음쉼터", "비점오염",
 ]
-_EXCLUDE_PATTERN = re.compile("|".join(map(re.escape, EXCLUDE_KEYWORDS)))
+_EXCLUDE_PATTERN = build_pattern(EXCLUDE_KEYWORDS)
 
 # 2. 핵심 ODA 키워드 (무조건 합격)
 CORE_KEYWORDS = [
@@ -51,7 +70,7 @@ CORE_KEYWORDS = [
     # 국가
     "중저소득국", "LMIC", "하위중소득국", "최빈국", "최빈개발도상국", "LMICs", "군소도서개도국", "SIDS", "내륙개도국", "LLDC", "LLDCs", "취약국", "분쟁취약국", "FCV", "글로벌 사우스", "글로벌사우스", "LDC", "LDCs", "중고소득국", "상위중소득국"
 ]
-_CORE_PATTERN = re.compile("|".join(map(re.escape, CORE_KEYWORDS)), re.IGNORECASE)
+_CORE_PATTERN = build_pattern(CORE_KEYWORDS, ignore_case=True)
 
 # 3. 애매한 키워드 (전 세계 모든 개발도상국 목록 추가 - LLM 검증 필요)
 AMBIGUOUS_KEYWORDS = [
@@ -92,7 +111,7 @@ AMBIGUOUS_KEYWORDS = [
     "솔로몬제도", "키리바시", "투발루", "마이크로네시아", "바누아투", "사모아", "토켈라우", 
     "파푸아뉴기니", "나우루", "피지", "마셜제도", "니우에", "왈리스푸투나"
 ]
-_AMBIGUOUS_PATTERN = re.compile("|".join(map(re.escape, AMBIGUOUS_KEYWORDS)))
+_AMBIGUOUS_PATTERN = build_pattern(AMBIGUOUS_KEYWORDS)
 
 
 # ==========================================
@@ -197,7 +216,10 @@ def _gemini_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None:
             config["maxOutputTokens"] = max(max_tokens, 2048)
 
         r = None
-        for attempt in range(3):
+        rate_limited_once = False
+        attempt = 0
+        while attempt < 3:
+            _wait_gemini_slot()
             try:
                 r = requests.post(
                     GEMINI_ENDPOINT_TMPL.format(model=model),
@@ -209,11 +231,18 @@ def _gemini_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None:
             except Exception as e:
                 print(f"   ㄴ[Gemini {model} 예외 {type(e).__name__}] (시도 {attempt + 1}/3)")
                 r = None
+            # 분당 한도(429)는 1분 남짓 기다리면 풀리므로 한 번은 같은 모델로 재시도
+            if r is not None and r.status_code == 429 and not rate_limited_once:
+                rate_limited_once = True
+                print(f"   ㄴ[Gemini {model} 한도초과(429)] {GEMINI_RATE_LIMIT_WAIT_SEC}초 대기 후 재시도")
+                time.sleep(GEMINI_RATE_LIMIT_WAIT_SEC)
+                continue
             # 일시적 과부하(5xx)나 네트워크 오류면 잠시 쉬고 같은 모델 재시도
             if r is not None and r.status_code < 500:
                 break
-            if attempt < 2:
-                time.sleep(5 * (attempt + 1))
+            attempt += 1
+            if attempt < 3:
+                time.sleep(5 * attempt)
 
         if r is None or r.status_code >= 500:
             code = "예외" if r is None else r.status_code
@@ -228,7 +257,7 @@ def _gemini_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None:
             _GEMINI_DEAD_MODELS.add(model)
             continue
         if r.status_code == 429:
-            # 무료 한도는 모델마다 따로 잡히므로 다음 모델로 넘어감 (이번 실행 동안 이 모델은 제외)
+            # 기다려도 계속 한도초과면 일일 한도로 보고 다음 모델로 (한도는 모델마다 따로 잡힘)
             detail = " ".join(r.text.split())[:200]
             print(f"   ㄴ[Gemini {model} 한도초과(429)] {detail} → 다음 모델 시도")
             _GEMINI_DEAD_MODELS.add(model)
@@ -405,16 +434,20 @@ def gemini_is_oda(title: str, org: str = "", url: str = "") -> tuple[bool, str]:
     if not title:
         return (False, "제목 없음")
         
+    norm = _normalize(title)  # '수원국토' 등 오인되는 고유명사 제거
+
     # 1단계: 제외 키워드가 있으면 즉시 버림
-    if _EXCLUDE_PATTERN.search(title):
-        return (False, "🛑 [1차 탈락] 제외 키워드 포함")
-        
+    m = _EXCLUDE_PATTERN.search(norm)
+    if m:
+        return (False, f"🛑 [1차 탈락] 제외 키워드 포함({m.group(0)})")
+
     # 2단계: 핵심 ODA 키워드가 있으면 즉시 합격
-    if _CORE_PATTERN.search(title):
-        return (True, "⚡관련 ODA 키워드 포함")
-        
+    m = _CORE_PATTERN.search(norm)
+    if m:
+        return (True, f"⚡관련 ODA 키워드 포함({m.group(0)})")
+
     # 3단계: 애매한 국가명/단어가 포함된 경우에만 LLM에게 질문 (정확도 확보)
-    if _AMBIGUOUS_PATTERN.search(title):
+    if _AMBIGUOUS_PATTERN.search(norm):
         print(f"   ㄴ[검증] '{title[:20]}...' -> 애매한 키워드 감지. LLM 호출!")
         return _is_oda_project_llm(title, org, url)
         

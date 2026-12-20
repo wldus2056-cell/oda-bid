@@ -218,11 +218,36 @@ KEYWORDS = [
     "팔라우", "팔레스타인", "페루", "피지", "필리핀",
 ]
 
-# 중복 제거
-_KEYWORDS_DEDUP = list(dict.fromkeys(KEYWORDS))
-_PATTERN = re.compile("|".join(map(re.escape, _KEYWORDS_DEDUP)), re.IGNORECASE)
+# 키워드와 우연히 겹치는 국내 고유명사 (매칭 전에 지움)
+# 예: '수원국토관리사무소'의 '수원국'이 ODA 용어 '수원국(원조를 받는 나라)'으로 오인됨
+FALSE_POSITIVE_PHRASES = [
+    "수원국토",
+]
+
+
+def normalize(text: str) -> str:
+    for phrase in FALSE_POSITIVE_PHRASES:
+        text = text.replace(phrase, " ")
+    return text
+
+
+def build_pattern(words: list[str], ignore_case: bool = False) -> re.Pattern:
+    """키워드 목록으로 정규식 생성.
+    영문 키워드는 다른 영문자와 붙어 있으면 매칭하지 않음
+    (예: 'PILOT' 안의 'ILO', 'mycobiome' 안의 'IOM' 오탐 방지). 한글과 붙은 경우(KOICA사업)는 매칭.
+    """
+    parts = []
+    for w in dict.fromkeys(words):
+        esc = re.escape(w)
+        if w.isascii() and re.search(r"[A-Za-z]", w):
+            esc = rf"(?<![A-Za-z]){esc}(?![A-Za-z])"
+        parts.append(esc)
+    return re.compile("|".join(parts), re.IGNORECASE if ignore_case else 0)
+
+
+_PATTERN = build_pattern(KEYWORDS, ignore_case=True)
 
 def keyword_match(text: str) -> bool:
     if not text:
         return False
-    return _PATTERN.search(text) is not None
+    return _PATTERN.search(normalize(text)) is not None
