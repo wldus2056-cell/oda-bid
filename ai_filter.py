@@ -281,6 +281,72 @@ def _is_oda_project_llm(title: str, org: str = "", url: str = "") -> tuple[bool,
 
 
 # ==========================================
+# 범용 LLM JSON 호출 (국외 공고 필터 등에서 사용)
+# Gemini → DeepSeek 순서로 시도, 모두 실패하면 (None, None)
+# ==========================================
+def _extract_json(text: str) -> dict | None:
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1:
+        return None
+    try:
+        obj = json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def ask_llm_json(prompt: str, max_tokens: int = 400) -> tuple[dict | None, str | None]:
+    """프롬프트를 보내고 (파싱된 JSON dict, 사용한 모델명) 반환"""
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if gemini_key:
+        try:
+            r = requests.post(
+                f"{GEMINI_ENDPOINT}?key={gemini_key}",
+                headers={"Content-Type": "application/json"},
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.0, "maxOutputTokens": max_tokens},
+                },
+                timeout=30,
+            )
+            if r.ok:
+                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                obj = _extract_json(text)
+                if obj is not None:
+                    return obj, "Gemini"
+            else:
+                print(f"   ㄴ[Gemini 오류 {r.status_code}] → DeepSeek로 폴백")
+        except Exception as e:
+            print(f"   ㄴ[Gemini 예외 {type(e).__name__}] → DeepSeek로 폴백")
+
+    deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    if deepseek_key:
+        try:
+            r = requests.post(
+                DEEPSEEK_ENDPOINT,
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {deepseek_key}"},
+                json={
+                    "model": "deepseek-chat",
+                    "messages": [{"role": "user", "content": prompt}],
+                    "temperature": 0.0,
+                    "max_tokens": max_tokens,
+                },
+                timeout=30,
+            )
+            if r.ok:
+                text = r.json()["choices"][0]["message"]["content"]
+                obj = _extract_json(text)
+                if obj is not None:
+                    return obj, "DeepSeek"
+            else:
+                print(f"   ㄴ[DeepSeek 오류 {r.status_code}]")
+        except Exception as e:
+            print(f"   ㄴ[DeepSeek 예외 {type(e).__name__}]")
+
+    return None, None
+
+
+# ==========================================
 # 하이브리드 필터 진입점 (main.py에서 호출됨)
 # ==========================================
 def gemini_is_oda(title: str, org: str = "", url: str = "") -> tuple[bool, str]:

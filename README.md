@@ -9,6 +9,10 @@
 * **투트랙(Two-Track) 공고 수집**
   * 📢 **본공고 (입찰공고):** 매일 신규 입찰 공고를 수집 (파란색 띠)
   * 🔔 **사전공고 (사전규격공고):** 본공고가 뜨기 전 규격 검토 단계의 용역 사업을 남들보다 빠르게 수집 (초록색 띠)
+* **🌐 국외 발주처 공고 (MDB/국제기구)**
+  * World Bank 조달공고 중 컨설팅 관심표명요청(REOI)을 매일 수집 (보라색 띠)
+  * 개인 컨설턴트 채용(INDV), 회계감사, 시공감리 등은 규칙으로 먼저 걸러내고, 남은 공고는 AI가 회사 수주 분야 적합 여부를 판별하며 공고명을 한국어로 번역
+  * 이미 알린 공고는 기록해두어 중복 알림을 보내지 않음, 마감 임박순 정렬
 * **하이브리드 AI 필터링 (Hybrid Filtering)**
   * **1차 그물망 (`filters.py`):** 파이썬 정규식을 통해 ODA 관련 단어, 전 세계 개도국 명단, 실무 키워드가 하나라도 포함된 공고만 1차로 빠르게 추출 (비용 0원, 초고속)
   * **2차 AI 판별 (`ai_filter.py`):** 1차를 통과한 애매한 공고들을 Gemini(및 DeepSeek) AI에게 넘겨, "단순 행정/물품/교류행사"인지 "진성 ODA 컨설팅 용역"인지 문맥을 파악해 최종 선별
@@ -19,6 +23,9 @@
 
 * `main.py` : 본공고(입찰공고) 수집 및 알림 메인 실행 파일
 * `main_pre.py` : 사전규격공고(용역) 수집 및 알림 메인 실행 파일
+* `main_intl.py` : 국외 발주처(WB 등) 공고 수집 및 알림 메인 실행 파일
+* `intl_sources/` : 국외 발주처별 수집 모듈 (`worldbank.py` 등, `SOURCES`에 등록)
+* `intl_filter.py` : 국외 공고 필터 (규칙 기반 1차 + AI 적합도 판별 및 한글 번역 2차)
 * `g2b.py` : 공공데이터포털(나라장터) API 통신 및 데이터 페칭(Fetching) 담당
 * `filters.py` : 1차 키워드 필터링 (ODA 핵심 용어, 기관명, 개도국 리스트 총망라)
 * `ai_filter.py` : 2차 AI 필터링 (LLM 프롬프트 세팅 및 Gemini/DeepSeek API 호출)
@@ -33,8 +40,13 @@
 2. `DISCORD_WEBHOOK_URL`: 알림을 받을 디스코드 채널의 웹후크 URL
 3. `GEMINI_API_KEY`: Google Gemini API 키 (1순위 AI 판별기)
 4. `DEEPSEEK_API_KEY`: DeepSeek API 키 (Gemini 한도 초과 시 2순위 폴백용)
+5. `DISCORD_WEBHOOK_URL_INTL` (선택): 국외 공고를 별도 채널로 받고 싶을 때의 웹후크 URL. 없으면 `DISCORD_WEBHOOK_URL`로 전송
+
+> World Bank 공고 API는 인증키가 필요 없습니다.
 
 ## 🛠️ 유지보수 가이드 (Maintenance)
 
 * **새로운 타겟 국가나 기관이 생겼을 때:** `filters.py`의 리스트에 단어를 추가하세요.
+* **국외 공고 판별 기준을 바꾸고 싶을 때:** `intl_filter.py`의 `EXCLUDE_KEYWORDS`(확실한 제외) 또는 `_build_prompt`의 적합/부적합 기준을 수정하세요.
+* **국외 발주처를 추가할 때:** `intl_sources/`에 `fetch(since)`를 가진 모듈을 만들고 `intl_sources/__init__.py`의 `SOURCES`에 등록하세요. 반환 형식은 `__init__.py` 주석을 참고하세요.
 * **자꾸 엉뚱한(필요 없는) 공고가 AI를 통과할 때:** `ai_filter.py`의 `prompt` (즉시 탈락 기준) 부분에 해당 공고의 패턴이나 예시를 추가하여 AI를 재학습시키세요.
