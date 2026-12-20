@@ -16,6 +16,7 @@ LOOKBACK_DAYS = int(os.environ.get("INTL_LOOKBACK_DAYS", "7"))
 SOURCE_COLORS = {
     "WB": 0x9B59B6,   # 보라
     "ADB": 0xE67E22,  # 주황
+    "EBRD": 0x1ABC9C,  # 청록
 }
 
 print("MAIN_INTL.PY TOP LOADED (국외 발주처)")
@@ -33,6 +34,12 @@ def _country_text(item: dict) -> str:
     return ko or en
 
 
+def _method_text(item: dict) -> str:
+    if item.get("method") and item.get("method_name"):
+        return f"{item['method']} ({item['method_name']})"
+    return item.get("method") or item.get("method_name") or "-"
+
+
 def build_embed(item: dict) -> dict:
     title_ko = item.get("_title_ko")
     title = f"[{item['source']}] {title_ko or item['title']}"
@@ -41,7 +48,7 @@ def build_embed(item: dict) -> dict:
         {"name": "발주처", "value": item["source_name"], "inline": True},
         {"name": "국가/지역", "value": _clip(_country_text(item), 100), "inline": True},
         {"name": "제출 마감", "value": item["deadline_text"], "inline": True},
-        {"name": "선정방식", "value": _clip(f"{item['method']} ({item['method_name']})", 200), "inline": True},
+        {"name": "선정방식/유형", "value": _clip(_method_text(item), 200), "inline": True},
         {"name": "공고일", "value": item["published"].isoformat() if item["published"] else "-", "inline": True},
         {"name": "발주기관", "value": _clip(item["org"], 200), "inline": False},
     ]
@@ -117,7 +124,7 @@ def main():
 
     summary_text = (
         f"- 조회기간: 공고일 {since.strftime('%m월 %d일')} 이후 (최근 {LOOKBACK_DAYS}일)\n"
-        f"- 전체 공고(관심표명요청): {total}건\n"
+        f"- 전체 공고: {total}건\n"
         f"- 1차 규칙 통과(법인 대상 컨설팅): {rule_passed}건\n"
         f"- 2차 AI 필터링 통과: {len(selected)}건\n"
         + "".join(f"  - {line}\n" for line in per_source)

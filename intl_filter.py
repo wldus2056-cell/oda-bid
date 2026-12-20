@@ -61,14 +61,14 @@ def _build_batch_prompt(items: list[dict]) -> str:
             f"[{no}] 공고명: {it['title']}\n"
             f"    사업명: {it['project_name']}\n"
             f"    국가/지역: {it['country']}\n"
-            f"    선정방식: {it['method']} ({it['method_name']})\n"
+            f"    선정방식/유형: {it['method'] or '-'} ({it['method_name'] or '-'})\n"
             f"    발주기관: {it['org']}"
         )
     notices = "\n".join(lines)
     source_name = items[0]["source_name"]
     return f"""
 너는 ODA(공적개발원조) 및 국제개발협력 컨설팅 전문 기업의 해외 입찰 스크리닝 AI다.
-아래는 {source_name}의 컨설팅 용역 관심표명요청(REOI) 공고 {len(items)}건이다.
+아래는 {source_name}의 조달 공고 {len(items)}건이다. 대부분 컨설팅 용역 관심표명요청(REOI)이지만 공사나 물품 공고가 섞여 있을 수 있다.
 공고는 영어, 프랑스어, 스페인어, 포르투갈어 중 하나로 작성되어 있다.
 
 각 공고마다 우리 회사가 응찰할 만한지 판별하고, 공고명과 국가/지역을 한국어로 번역하라.
