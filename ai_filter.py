@@ -4,7 +4,18 @@ import json
 import re
 import requests
 
-GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+GEMINI_ENDPOINT_TMPL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+# Gemini 모델은 주기적으로 단종되므로(예: gemini-2.0-flash → 404) 후보를 순서대로 시도합니다.
+# 특정 모델을 쓰고 싶으면 GEMINI_MODEL 환경변수(시크릿)로 지정하세요. 맨 앞에서 먼저 시도됩니다.
+GEMINI_MODELS = [m for m in [
+    os.environ.get("GEMINI_MODEL", "").strip(),
+    "gemini-2.5-flash",
+    "gemini-flash-latest",
+    "gemini-2.5-flash-lite",
+] if m]
+GEMINI_MODELS = list(dict.fromkeys(GEMINI_MODELS))
+_GEMINI_DEAD_MODELS: set[str] = set()  # 404가 난 모델은 이번 실행 동안 다시 시도하지 않음
 DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions"
 
 # ==========================================
@@ -162,51 +173,83 @@ ODA 시행기관 역량강화 프로그램, 국제협력센터 초청연수 운�
 
 
 # ==========================================
+# Gemini 공통 호출 (모델 자동 선택)
+# ==========================================
+def _gemini_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None:
+    """Gemini로 텍스트 생성. 성공 시 (응답 텍스트, 모델명), 실패 시 None (→ DeepSeek로 폴백)"""
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+
+    for model in GEMINI_MODELS:
+        if model in _GEMINI_DEAD_MODELS:
+            continue
+
+        config = {"temperature": 0.0, "maxOutputTokens": max_tokens}
+        if model.startswith("gemini-2.5"):
+            # 2.5 계열은 기본으로 '생각' 토큰을 써서 짧은 출력 한도를 다 소모하므로 끔
+            config["thinkingConfig"] = {"thinkingBudget": 0}
+        else:
+            # 그 이후 모델은 생각 토큰을 끌 수 없을 수 있어 출력 한도를 넉넉히
+            config["maxOutputTokens"] = max(max_tokens, 2048)
+
+        try:
+            r = requests.post(
+                GEMINI_ENDPOINT_TMPL.format(model=model),
+                params={"key": api_key},
+                headers={"Content-Type": "application/json"},
+                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": config},
+                timeout=60,
+            )
+        except Exception as e:
+            print(f"   ㄴ[Gemini {model} 예외 {type(e).__name__}] → DeepSeek로 폴백")
+            return None
+
+        if r.status_code == 404:
+            print(f"   ㄴ[Gemini {model} 없음(404)] → 다음 모델 시도")
+            _GEMINI_DEAD_MODELS.add(model)
+            continue
+        if r.status_code == 429:
+            print(f"   ㄴ[Gemini {model} 한도초과] → DeepSeek로 폴백")
+            return None
+        if not r.ok:
+            print(f"   ㄴ[Gemini {model} 오류 {r.status_code}] {r.text[:200]} → DeepSeek로 폴백")
+            return None
+
+        try:
+            parts = r.json()["candidates"][0]["content"]["parts"]
+            text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+        except (KeyError, IndexError, ValueError, TypeError):
+            print(f"   ㄴ[Gemini {model} 응답 형식 이상] → DeepSeek로 폴백")
+            return None
+        return text, model
+
+    print("   ㄴ[Gemini 사용 가능한 모델 없음] → DeepSeek로 폴백")
+    return None
+
+
+# ==========================================
 # 1순위: Gemini 호출
 # ==========================================
 def _call_gemini(prompt: str) -> tuple[bool, str] | None:
     """
     Gemini 호출. 성공 시 결과 반환, 429/오류 시 None 반환 (→ DeepSeek로 폴백)
     """
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        return None  # 키 없으면 바로 폴백
-
-    body = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 120}
-    }
-
-    try:
-        r = requests.post(
-            f"{GEMINI_ENDPOINT}?key={api_key}",
-            headers={"Content-Type": "application/json"},
-            json=body,
-            timeout=30
-        )
-
-        if r.status_code == 429:
-            print("   ㄴ[Gemini 한도초과] → DeepSeek로 폴백")
-            return None  # 폴백 신호
-
-        if not r.ok:
-            print(f"   ㄴ[Gemini 오류 {r.status_code}] → DeepSeek로 폴백")
-            return None
-
-        data = r.json()
-        text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-        start, end = text.find("{"), text.rfind("}")
-        if start == -1 or end == -1:
-            return None
-
-        obj = json.loads(text[start:end+1])
-        is_oda = bool(obj.get("is_oda", False))
-        reason = str(obj.get("reason", "")).strip()[:60] or "근거 없음"
-        return (is_oda, f"🤖 [Gemini] {reason}")
-
-    except Exception as e:
-        print(f"   ㄴ[Gemini 예외 {type(e).__name__}] → DeepSeek로 폴백")
+    result = _gemini_generate(prompt, max_tokens=200)
+    if result is None:
         return None
+    text, _model = result
+
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1:
+        return None
+    try:
+        obj = json.loads(text[start:end+1])
+    except json.JSONDecodeError:
+        return None
+    is_oda = bool(obj.get("is_oda", False))
+    reason = str(obj.get("reason", "")).strip()[:60] or "근거 없음"
+    return (is_oda, f"🤖 [Gemini] {reason}")
 
 
 # ==========================================
@@ -297,27 +340,11 @@ def _extract_json(text: str) -> dict | None:
 
 def ask_llm_json(prompt: str, max_tokens: int = 400) -> tuple[dict | None, str | None]:
     """프롬프트를 보내고 (파싱된 JSON dict, 사용한 모델명) 반환"""
-    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if gemini_key:
-        try:
-            r = requests.post(
-                f"{GEMINI_ENDPOINT}?key={gemini_key}",
-                headers={"Content-Type": "application/json"},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.0, "maxOutputTokens": max_tokens},
-                },
-                timeout=30,
-            )
-            if r.ok:
-                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                obj = _extract_json(text)
-                if obj is not None:
-                    return obj, "Gemini"
-            else:
-                print(f"   ㄴ[Gemini 오류 {r.status_code}] → DeepSeek로 폴백")
-        except Exception as e:
-            print(f"   ㄴ[Gemini 예외 {type(e).__name__}] → DeepSeek로 폴백")
+    result = _gemini_generate(prompt, max_tokens=max_tokens)
+    if result is not None:
+        obj = _extract_json(result[0])
+        if obj is not None:
+            return obj, "Gemini"
 
     deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     if deepseek_key:
