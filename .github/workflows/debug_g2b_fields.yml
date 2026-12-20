@@ -1,0 +1,32 @@
+name: debug-g2b-fields (temporary)
+on:
+  workflow_dispatch:
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Print G2B item fields (no Discord)
+        env:
+          G2B_API_KEY: ${{ secrets.G2B_API_KEY }}
+        run: |
+          python - <<'PY'
+          import os, json
+          from datetime import datetime, timedelta, timezone
+          from g2b import fetch_bid_list, fetch_prebid_list
+          KST = timezone(timedelta(hours=9)); now = datetime.now(KST)
+          s, e = (now - timedelta(days=1)).strftime("%Y%m%d%H%M"), now.strftime("%Y%m%d%H%M")
+          key = os.environ["G2B_API_KEY"]
+          pre = fetch_prebid_list(key, s, e)
+          print("PREBID COUNT", len(pre))
+          for it in pre[:2]:
+              print("PREBID ITEM", json.dumps(it, ensure_ascii=False))
+          bids = fetch_bid_list(key, s, e)
+          print("BID COUNT", len(bids))
+          for it in bids[:1]:
+              print("BID URL FIELDS", {k: v for k, v in it.items() if "url" in k.lower() or "Url" in k or k in ("bidNtceNo", "bidNtceOrd")})
+          PY
