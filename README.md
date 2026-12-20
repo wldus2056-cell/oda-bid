@@ -18,7 +18,7 @@
   * Actions 탭에서 수동 실행(Run workflow) 시 `only_intl`을 체크하면 국외 공고만 실행
 * **하이브리드 AI 필터링 (Hybrid Filtering)**
   * **1차 그물망 (`filters.py`):** 파이썬 정규식을 통해 ODA 관련 단어, 전 세계 개도국 명단, 실무 키워드가 하나라도 포함된 공고만 1차로 빠르게 추출 (비용 0원, 초고속)
-  * **2차 AI 판별 (`ai_filter.py`):** 1차를 통과한 애매한 공고들을 Gemini(및 DeepSeek) AI에게 넘겨, "단순 행정/물품/교류행사"인지 "진성 ODA 컨설팅 용역"인지 문맥을 파악해 최종 선별
+  * **2차 AI 판별 (`ai_filter.py`):** 1차를 통과한 애매한 공고들을 AI에게 넘겨, "단순 행정/물품/교류행사"인지 "진성 ODA 컨설팅 용역"인지 문맥을 파악해 최종 선별 (OpenRouter → Gemini → DeepSeek 순서로 시도)
 * **완전 자동화 (GitHub Actions)**
   * 별도의 서버 없이 GitHub Actions의 Cron 스케줄러를 통해 매일 정해진 시간(오전 11시경)에 본공고와 사전공고 봇이 연속으로 실행됨
 
@@ -31,7 +31,7 @@
 * `intl_filter.py` : 국외 공고 필터 (규칙 기반 1차 + AI 적합도 판별 및 한글 번역 2차)
 * `g2b.py` : 공공데이터포털(나라장터) API 통신 및 데이터 페칭(Fetching) 담당
 * `filters.py` : 1차 키워드 필터링 (ODA 핵심 용어, 기관명, 개도국 리스트 총망라)
-* `ai_filter.py` : 2차 AI 필터링 (LLM 프롬프트 세팅 및 Gemini/DeepSeek API 호출)
+* `ai_filter.py` : 2차 AI 필터링 (LLM 프롬프트 세팅 및 OpenRouter/Gemini/DeepSeek API 호출)
 * `discord_notify.py` : 디스코드 웹후크(Webhook) 메시지 전송 모듈
 * `.github/workflows/run_bot.yml` : 자동 실행 스케줄 및 환경 변수(Secrets) 세팅 파일
 
@@ -41,10 +41,12 @@
 
 1. `G2B_API_KEY`: 공공데이터포털 나라장터 입찰공고 & 사전규격공고(용역) API 활용 승인 키
 2. `DISCORD_WEBHOOK_URL`: 알림을 받을 디스코드 채널의 웹후크 URL
-3. `GEMINI_API_KEY`: Google Gemini API 키 (1순위 AI 판별기)
-4. `DEEPSEEK_API_KEY`: DeepSeek API 키 (Gemini 한도 초과 시 2순위 폴백용)
-5. `GEMINI_MODEL` (선택): 사용할 Gemini 모델 이름. 없으면 `gemini-flash-latest`, `gemini-flash-lite-latest`, `gemini-2.5-flash`, `gemini-2.5-flash-lite` 순서로 시도하며, 단종(404)이거나 일시 과부하(503)가 계속되는 모델은 자동으로 건너뜀
-6. `DISCORD_WEBHOOK_URL_INTL` (선택): 국외 공고를 별도 채널로 받고 싶을 때의 웹후크 URL. 없으면 `DISCORD_WEBHOOK_URL`로 전송
+3. `OPENROUTER_GEARUP_API_KEY`: OpenRouter API 키 (1순위 AI 판별기, 유료지만 하루 몇 원 수준)
+   * 기본 모델: `anthropic/claude-haiku-5.5` → `deepseek/deepseek-v4.1-flash` → `openai/gpt-5.6-luna` 순서 (OpenRouter가 자동 전환). 바꾸려면 `OPENROUTER_MODELS` 시크릿에 쉼표로 구분해 지정
+4. `GEMINI_API_KEY`: Google Gemini API 키 (2순위, 무료 한도 내 사용)
+5. `DEEPSEEK_API_KEY`: DeepSeek API 키 (3순위 최후 폴백)
+6. `GEMINI_MODEL` (선택): 사용할 Gemini 모델 이름. 없으면 `gemini-flash-latest`, `gemini-flash-lite-latest`, `gemini-2.5-flash`, `gemini-2.5-flash-lite` 순서로 시도하며, 단종(404)이거나 일시 과부하(503)가 계속되는 모델은 자동으로 건너뜀
+7. `DISCORD_WEBHOOK_URL_INTL` (선택): 국외 공고를 별도 채널로 받고 싶을 때의 웹후크 URL. 없으면 `DISCORD_WEBHOOK_URL`로 전송
 
 > World Bank 공고 API는 인증키가 필요 없습니다.
 

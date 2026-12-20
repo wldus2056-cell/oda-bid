@@ -280,103 +280,107 @@ def _gemini_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None:
 
 
 # ==========================================
-# 1순위: Gemini 호출
+# OpenRouter 호출 (유료, 1순위)
 # ==========================================
-def _call_gemini(prompt: str) -> tuple[bool, str] | None:
-    """
-    Gemini 호출. 성공 시 결과 반환, 429/오류 시 None 반환 (→ DeepSeek로 폴백)
-    """
-    result = _gemini_generate(prompt, max_tokens=200)
-    if result is None:
+OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+# 앞에서부터 시도하며, 실패하면 OpenRouter가 자동으로 다음 모델로 넘김 (OPENROUTER_MODELS로 변경 가능)
+OPENROUTER_MODELS = [m.strip() for m in os.environ.get(
+    "OPENROUTER_MODELS",
+    "anthropic/claude-haiku-5.5,deepseek/deepseek-v4.1-flash,openai/gpt-5.6-luna",
+).split(",") if m.strip()]
+
+
+_OPENROUTER_DISABLED = False  # 키 오류/크레딧 부족이면 이번 실행 동안 다시 시도하지 않음
+
+
+def _openrouter_key() -> str:
+    return (os.environ.get("OPENROUTER_GEARUP_API_KEY") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
+
+
+def _openrouter_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None:
+    """OpenRouter로 텍스트 생성. 성공 시 (응답 텍스트, 실제 사용 모델), 실패 시 None"""
+    global _OPENROUTER_DISABLED
+    api_key = _openrouter_key()
+    if not api_key or _OPENROUTER_DISABLED:
         return None
-    text, _model = result
 
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end == -1:
-        return None
-    try:
-        obj = json.loads(text[start:end+1])
-    except json.JSONDecodeError:
-        return None
-    is_oda = bool(obj.get("is_oda", False))
-    reason = str(obj.get("reason", "")).strip()[:60] or "근거 없음"
-    return (is_oda, f"🤖 [Gemini] {reason}")
-
-
-# ==========================================
-# 2순위: DeepSeek 호출
-# ==========================================
-def _call_deepseek(prompt: str) -> tuple[bool, str] | None:
-    """
-    DeepSeek 호출. 성공 시 결과 반환, 오류 시 None 반환 (→ 임시통과)
-    """
-    api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    if not api_key:
-        return None  # 키 없으면 임시통과
-
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key}"
-    }
     body = {
-        "model": "deepseek-chat",
+        "models": OPENROUTER_MODELS,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.0,
-        "max_tokens": 120,
+        "max_tokens": max(max_tokens, 1024),
     }
+    for attempt in range(2):
+        try:
+            r = requests.post(
+                OPENROUTER_ENDPOINT,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json=body,
+                timeout=120,
+            )
+        except Exception as e:
+            print(f"   ㄴ[OpenRouter 예외 {type(e).__name__}] (시도 {attempt + 1}/2)")
+            time.sleep(5)
+            continue
 
+        if r.status_code in (429,) or r.status_code >= 500:
+            print(f"   ㄴ[OpenRouter 일시 오류 {r.status_code}] (시도 {attempt + 1}/2)")
+            time.sleep(10)
+            continue
+        if not r.ok:
+            # 402(크레딧 부족), 401(키 오류) 등은 재시도해도 소용없음
+            detail = " ".join(r.text.split())[:200]
+            print(f"   ㄴ[OpenRouter 오류 {r.status_code}] {detail} → Gemini로 폴백")
+            if r.status_code in (401, 402, 403):
+                _OPENROUTER_DISABLED = True
+            return None
+
+        try:
+            data = r.json()
+            text = (data["choices"][0]["message"].get("content") or "").strip()
+        except (KeyError, IndexError, ValueError, TypeError):
+            print("   ㄴ[OpenRouter 응답 형식 이상] → Gemini로 폴백")
+            return None
+        if not text:
+            print("   ㄴ[OpenRouter 빈 응답] → Gemini로 폴백")
+            return None
+        return text, data.get("model") or OPENROUTER_MODELS[0]
+
+    print("   ㄴ[OpenRouter 재시도 실패] → Gemini로 폴백")
+    return None
+
+
+# ==========================================
+# DeepSeek 직접 호출 (최후 순위)
+# ==========================================
+def _deepseek_generate(prompt: str, max_tokens: int) -> tuple[str, str] | None:
+    api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    if not api_key:
+        return None
     try:
         r = requests.post(
             DEEPSEEK_ENDPOINT,
-            headers=headers,
-            json=body,
-            timeout=30
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+            json={
+                "model": "deepseek-chat",
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.0,
+                "max_tokens": max_tokens,
+            },
+            timeout=60,
         )
-
         if not r.ok:
-            print(f"   ㄴ[DeepSeek 오류 {r.status_code}] → 임시통과")
+            print(f"   ㄴ[DeepSeek 오류 {r.status_code}]")
             return None
-
-        data = r.json()
-        text = data["choices"][0]["message"]["content"].strip()
-        start, end = text.find("{"), text.rfind("}")
-        if start == -1 or end == -1:
-            return None
-
-        obj = json.loads(text[start:end+1])
-        is_oda = bool(obj.get("is_oda", False))
-        reason = str(obj.get("reason", "")).strip()[:60] or "근거 없음"
-        return (is_oda, f"🤖 [DeepSeek] {reason}")
-
+        return r.json()["choices"][0]["message"]["content"], "deepseek-chat"
     except Exception as e:
-        print(f"   ㄴ[DeepSeek 예외 {type(e).__name__}] → 임시통과")
+        print(f"   ㄴ[DeepSeek 예외 {type(e).__name__}]")
         return None
 
 
 # ==========================================
-# LLM 호출 통합 (Gemini → DeepSeek → 임시통과)
-# ==========================================
-def _is_oda_project_llm(title: str, org: str = "", url: str = "") -> tuple[bool, str]:
-    prompt = _build_prompt(title, org)
-
-    # 1순위: Gemini
-    result = _call_gemini(prompt)
-    if result is not None:
-        return result
-
-    # 2순위: DeepSeek
-    result = _call_deepseek(prompt)
-    if result is not None:
-        return result
-
-    # 최후: 그냥 탈락
-    return (False, "🛑 [전체실패] Gemini·DeepSeek 모두 한도초과")
-
-
-
-# ==========================================
-# 범용 LLM JSON 호출 (국외 공고 필터 등에서 사용)
-# Gemini → DeepSeek 순서로 시도, 모두 실패하면 (None, None)
+# 범용 LLM JSON 호출 (국내/국외 공통)
+# 순서: OpenRouter(유료, 안정적) → Gemini(무료, 한도/과부하 잦음) → DeepSeek
 # ==========================================
 def _extract_json(text: str) -> dict | None:
     start, end = text.find("{"), text.rfind("}")
@@ -389,39 +393,40 @@ def _extract_json(text: str) -> dict | None:
     return obj if isinstance(obj, dict) else None
 
 
+def _model_label(provider: str, model: str) -> str:
+    return f"{provider}:{model.split('/')[-1]}" if provider == "OpenRouter" else provider
+
+
 def ask_llm_json(prompt: str, max_tokens: int = 400) -> tuple[dict | None, str | None]:
-    """프롬프트를 보내고 (파싱된 JSON dict, 사용한 모델명) 반환"""
-    result = _gemini_generate(prompt, max_tokens=max_tokens)
-    if result is not None:
+    """프롬프트를 보내고 (파싱된 JSON dict, 사용한 모델 표시명) 반환. 모두 실패하면 (None, None)"""
+    for provider, generate in (
+        ("OpenRouter", _openrouter_generate),
+        ("Gemini", _gemini_generate),
+        ("DeepSeek", _deepseek_generate),
+    ):
+        result = generate(prompt, max_tokens)
+        if result is None:
+            continue
         obj = _extract_json(result[0])
         if obj is not None:
-            return obj, "Gemini"
-
-    deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    if deepseek_key:
-        try:
-            r = requests.post(
-                DEEPSEEK_ENDPOINT,
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {deepseek_key}"},
-                json={
-                    "model": "deepseek-chat",
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.0,
-                    "max_tokens": max_tokens,
-                },
-                timeout=30,
-            )
-            if r.ok:
-                text = r.json()["choices"][0]["message"]["content"]
-                obj = _extract_json(text)
-                if obj is not None:
-                    return obj, "DeepSeek"
-            else:
-                print(f"   ㄴ[DeepSeek 오류 {r.status_code}]")
-        except Exception as e:
-            print(f"   ㄴ[DeepSeek 예외 {type(e).__name__}]")
-
+            return obj, _model_label(provider, result[1])
+        print(f"   ㄴ[{provider} JSON 파싱 실패] → 다음 순위로")
     return None, None
+
+
+# ==========================================
+# 국내 공고 LLM 판별
+# ==========================================
+def _is_oda_project_llm(title: str, org: str = "", url: str = "") -> tuple[bool, str]:
+    obj, model = ask_llm_json(_build_prompt(title, org), max_tokens=300)
+    if obj is None:
+        # 최후: 그냥 탈락 (국내 공고는 양이 많아 미검증 통과시키지 않음)
+        return (False, "🛑 [전체실패] 모든 AI 호출 실패")
+    is_oda = obj.get("is_oda", False)
+    if isinstance(is_oda, str):
+        is_oda = is_oda.strip().lower() == "true"
+    reason = str(obj.get("reason", "")).strip()[:60] or "근거 없음"
+    return (bool(is_oda), f"🤖 [{model}] {reason}")
 
 
 # ==========================================

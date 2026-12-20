@@ -36,6 +36,8 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          OPENROUTER_GEARUP_API_KEY: ${{ secrets.OPENROUTER_GEARUP_API_KEY }}
+          OPENROUTER_MODELS: ${{ secrets.OPENROUTER_MODELS }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }} 
         run: |
           python main.py
@@ -47,6 +49,8 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          OPENROUTER_GEARUP_API_KEY: ${{ secrets.OPENROUTER_GEARUP_API_KEY }}
+          OPENROUTER_MODELS: ${{ secrets.OPENROUTER_MODELS }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }} 
         run: |
           python main_pre.py
@@ -59,6 +63,8 @@ jobs:
           DISCORD_WEBHOOK_URL_INTL: ${{ secrets.DISCORD_WEBHOOK_URL_INTL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          OPENROUTER_GEARUP_API_KEY: ${{ secrets.OPENROUTER_GEARUP_API_KEY }}
+          OPENROUTER_MODELS: ${{ secrets.OPENROUTER_MODELS }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
           python main_intl.py
