@@ -22,9 +22,11 @@
 #
 # 새 발주처를 추가하려면 이 폴더에 모듈을 만들고 SOURCES 에 등록하세요.
 
-from . import ebrd, worldbank
+from . import aiib, ebrd, isdb, worldbank
 
 SOURCES = [
     worldbank,
     ebrd,
+    aiib,
+    isdb,
 ]

@@ -12,9 +12,12 @@ KST = timezone(timedelta(hours=9))
 # 발주처 공고 등록이 며칠 늦게 반영되는 경우가 있어 넉넉히 조회합니다.
 # 중복 방지 기록은 두지 않으므로, 조회 기간 안의 공고는 실행할 때마다 다시 판별하고 알립니다.
 LOOKBACK_DAYS = int(os.environ.get("INTL_LOOKBACK_DAYS", "2"))
-# 세계은행은 공고일보다 며칠 늦게 사이트에 올리므로(API에 등록일 없음) 더 길게 조회합니다.
+# 세계은행, AIIB, IsDB는 공고일보다 며칠 늦게 사이트에 올리는 경우가 있어(등록일 정보 없음) 더 길게 조회합니다.
+_LATE_LOOKBACK_DAYS = int(os.environ.get("INTL_LOOKBACK_DAYS_WB", "5"))
 SOURCE_LOOKBACK_DAYS = {
-    "WB": int(os.environ.get("INTL_LOOKBACK_DAYS_WB", "5")),
+    "WB": _LATE_LOOKBACK_DAYS,
+    "AIIB": _LATE_LOOKBACK_DAYS,
+    "IsDB": _LATE_LOOKBACK_DAYS,
 }
 
 
@@ -25,6 +28,8 @@ SOURCE_COLORS = {
     "WB": 0x9B59B6,   # 보라
     "ADB": 0xE67E22,  # 주황
     "EBRD": 0x1ABC9C,  # 청록
+    "AIIB": 0x3498DB,  # 파랑
+    "IsDB": 0x27AE60,  # 초록
 }
 
 print("MAIN_INTL.PY TOP LOADED (국외 발주처)")
