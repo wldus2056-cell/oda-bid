@@ -16,7 +16,9 @@
   * IsDB 홈페이지 조달공고 목록에서 진행 중인 컨설팅 공고(EOI, 컨설팅성 SPN) 수집 (초록색 띠), 공고일은 상세페이지에서 확인
   * IDB(미주개발은행) 공식 오픈데이터 API에서 컨설팅 관심표명(EOI) 수집 (분홍색 띠, 정정 공고 제외)
   * TED(EU 조달 포털) 공식 API에서 EIB, EU 집행위 대외원조, GIZ, Expertise France, Enabel의 EU 역외 용역 공고 수집 (노란색 띠). 국적 제한 등 참가자격은 공고문에서 확인 필요
-  * ADB CMS, EBRD ECEPP, UNGM, AfDB, IFAD, UNDP, GGGI(In-tend 포털)는 사이트가 자동 접속을 차단하거나 robots.txt 또는 이용약관으로 금지하고 있어 수집하지 않음
+  * UNDP 공식 RSS 피드에서 공고 수집 (진한 파란색 띠, 러시아어 등 제목이 깨진 공고는 제외)
+  * ADB 공식 RSS는 2026년 4월 이후 갱신이 멈춰 사용하지 않음
+  * ADB CMS, EBRD ECEPP, UNGM, AfDB, IFAD, GGGI(In-tend 포털)는 사이트가 자동 접속을 차단하거나 robots.txt 또는 이용약관으로 금지하고 있어 수집하지 않음
   * 개인 컨설턴트 채용(INDV), 회계감사, 시공감리 등은 규칙으로 먼저 걸러내고, 남은 공고는 AI가 회사 수주 분야 적합 여부를 판별하며 공고명과 국가명을 한국어로 번역
   * 최근 2일(`INTL_LOOKBACK_DAYS`, 세계은행, AIIB, IsDB는 등록이 늦어 5일 `INTL_LOOKBACK_DAYS_WB`) 공고를 매 실행마다 다시 판별해 알림 (이미 알린 공고도 기간 안이면 다시 표시), 마감 임박순 정렬
   * Actions 탭에서 수동 실행(Run workflow) 시 `only_intl`을 체크하면 국외 공고만 실행

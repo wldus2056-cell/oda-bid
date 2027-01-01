@@ -32,6 +32,7 @@ SOURCE_COLORS = {
     "IsDB": 0x27AE60,  # 초록
     "IDB": 0xE91E63,  # 분홍
     "TED": 0xF1C40F,  # 노랑
+    "UNDP": 0x0468B1,  # 진한 파랑
 }
 
 print("MAIN_INTL.PY TOP LOADED (국외 발주처)")
