@@ -19,7 +19,8 @@ HEADERS = {"User-Agent": "oda-bid-bot/1.0"}
 
 # 개인 컨설턴트 채용 공고 (UNDP 표기: IC, National/International Consultant 등)
 _INDIVIDUAL = re.compile(
-    r"\b(national|international|local|individual)\s+(individual\s+)?consultant\b(?!s)"
+    r"\b(national|international|local|individual)\s+(individual\s+)?consu\w{0,2}tant(?![a-z])"
+    r"|^consultant\s*[-–:]"  # 'Consultant - ...' 로 시작하는 개인 채용 공고
     r"|\bindividual\s+(consultant|contract)|\bIC\b"
     r"|consultant(e)?\s+(individuel|national|international)|consultor(a)?\s+(individual|nacional|internacional)",
     re.IGNORECASE,
