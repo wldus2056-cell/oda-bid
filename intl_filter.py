@@ -65,7 +65,7 @@ def _build_batch_prompt(items: list[dict]) -> str:
             f"    발주기관: {it['org']}"
         )
     notices = "\n".join(lines)
-    source_name = items[0]["source_name"]
+    source_name = ", ".join(dict.fromkeys(it["source_name"] for it in items))
     return f"""
 너는 ODA(공적개발원조) 및 국제개발협력 컨설팅 전문 기업의 해외 입찰 스크리닝 AI다.
 아래는 {source_name}의 조달 공고 {len(items)}건이다. 대부분 컨설팅 용역 관심표명요청(REOI)이지만 공사나 물품 공고가 섞여 있을 수 있다.

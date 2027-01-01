@@ -30,6 +30,8 @@ SOURCE_COLORS = {
     "EBRD": 0x1ABC9C,  # 청록
     "AIIB": 0x3498DB,  # 파랑
     "IsDB": 0x27AE60,  # 초록
+    "IDB": 0xE91E63,  # 분홍
+    "TED": 0xF1C40F,  # 노랑
 }
 
 print("MAIN_INTL.PY TOP LOADED (국외 발주처)")
